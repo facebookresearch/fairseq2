@@ -61,6 +61,26 @@ Loading a Specific Model's Tokenizer
 This loads the tokenizer and its associated vocabulary for the specified model.
 
 
+Reading Token Bytes with tiktoken
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With a tiktoken-backed LLaMA tokenizer, use ``decode_token_bytes()`` to get the
+bytes of each token. A token boundary can fall inside a UTF-8 character. Joining
+the fragments recovers the encoded text.
+
+.. code-block:: python
+
+    from pathlib import Path
+
+    from fairseq2.models.llama.tokenizer import LLaMATokenizerConfig, load_llama_tokenizer
+
+    tokenizer = load_llama_tokenizer(Path("tokenizer.model"), LLaMATokenizerConfig(impl="tiktoken"))
+    indices = tokenizer.create_raw_encoder()("café 猫")
+    decoder = tokenizer.create_decoder()
+    fragments = decoder.decode_token_bytes(indices)
+    assert b"".join(fragments).decode("utf-8") == "café 猫"
+
+
 Using TokenizerHub
 ~~~~~~~~~~~~~~~~~~
 
