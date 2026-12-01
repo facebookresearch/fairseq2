@@ -210,17 +210,28 @@ class TiktokenDecoder(TokenDecoder):
 
     @override
     def __call__(self, token_indices: Tensor) -> str:
+        return self._encoding.decode(self._get_indices(token_indices))
+
+    def decode_token_bytes(self, token_indices: Tensor) -> list[bytes]:
+        """Return the bytes of each token, omitting special tokens if configured.
+
+        A UTF-8 character can span several tokens. Join their bytes before
+        decoding them as text.
+        """
+        return self._encoding.decode_tokens_bytes(self._get_indices(token_indices))
+
+    def _get_indices(self, token_indices: Tensor) -> list[int]:
         if token_indices.ndim != 1:
             raise ValueError(
                 f"`token_indices` must be one dimensional, but has {token_indices.ndim} dimensions instead."
             )
 
-        indices = token_indices.tolist()
+        indices: list[int] = token_indices.tolist()
 
         if self._skip_special_tokens:
             indices = [i for i in indices if i < self._num_bpe_tokens]
 
-        return self._encoding.decode(indices)
+        return indices
 
     @override
     def decode_from_tokens(self, tokens: Sequence[str]) -> str:
