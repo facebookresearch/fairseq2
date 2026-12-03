@@ -27,20 +27,30 @@ from fairseq2.data.tokenizers.hg import (
 from fairseq2.device import Device
 from fairseq2.error import NotSupportedError
 
-OLMO_HG_CHAT_TEMPLATE: Final = """{{ bos_token }}
-{% for message in messages %}
-{% if message['role'] == 'system' %}
-{{ '<|system|>\n' + message['content'] + '\n' }}
-{% elif message['role'] == 'user' %}
-{{ '<|user|>\n' + message['content'] + '\n' }}
-{% elif message['role'] == 'assistant' %}{% if not loop.last %}
-{{ '<|assistant|>\n'  + message['content'] + eos_token + '\n' }}
-{% else %}
-{{ '<|assistant|>\n'  + message['content'] + eos_token }}{% endif %}{% endif %}
-{% if loop.last and add_generation_prompt %}
-{{ '<|assistant|>\n' }}{% endif %}
-{% endfor %}
-"""
+# The official OLMo 2 Instruct (Tulu) chat template with `{% generation %}`
+# markers around the assistant turns, used to build the assistant mask in SFT
+# chat mode. Apart from the markers it must render the exact same text as the
+# official template.
+OLMO_HG_CHAT_TEMPLATE: Final = """\
+{{- bos_token }}
+{%- for message in messages %}
+    {%- if message['role'] == 'system' %}
+        {{- '<|system|>\\n' + message['content'] + '\\n' }}
+    {%- elif message['role'] == 'user' %}
+        {{- '<|user|>\\n' + message['content'] + '\\n' }}
+    {%- elif message['role'] == 'assistant' %}
+        {{- '<|assistant|>\\n' }}
+        {%- generation %}
+            {{- message['content'] + eos_token }}
+        {%- endgeneration %}
+        {%- if not loop.last %}
+            {{- '\\n' }}
+        {%- endif %}
+    {%- endif %}
+    {%- if loop.last and add_generation_prompt %}
+        {{- '<|assistant|>\\n' }}
+    {%- endif %}
+{%- endfor %}"""
 
 
 @final

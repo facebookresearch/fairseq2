@@ -25,27 +25,61 @@ from fairseq2.data.tokenizers.hg import (
 )
 from fairseq2.device import Device
 
-# Gemma3n chat template with {%- generation %} blocks for SFT assistant mask
-# support. Handles both 'assistant' (OpenAI convention) and 'model' (Gemma
-# convention) role names.
+# The official Gemma 3n chat template with `{% generation %}` markers around the
+# model turns, used to build the assistant mask in SFT chat mode. Apart from the
+# markers it must render the exact same text as the official template, which
+# folds a leading system message into the first user turn. Both 'assistant'
+# (OpenAI convention) and 'model' (Gemma convention) role names are accepted.
 GEMMA3N_CHAT_TEMPLATE: Final = """\
-{{ bos_token }}\
-{%- for message in messages %}
-{%- if message['role'] == 'user' %}
-<start_of_turn>user
-{{ message['content'] | trim }}<end_of_turn>
-{%- elif message['role'] == 'model' or message['role'] == 'assistant' %}
-{%- generation %}<start_of_turn>model
-{{ message['content'] | trim }}<end_of_turn>
-{%- endgeneration %}
-{%- elif message['role'] == 'system' %}
-<start_of_turn>system
-{{ message['content'] | trim }}<end_of_turn>
-{%- endif %}
-{%- endfor %}
-{%- if add_generation_prompt %}
-<start_of_turn>model
-{%- endif %}"""
+{%- macro render_content(content) -%}
+    {%- if content is string -%}
+        {{ content | trim }}
+    {%- elif content is iterable -%}
+        {%- for item in content -%}
+            {%- if item['type'] == 'audio' -%}
+                {{ '<audio_soft_token>' }}
+            {%- elif item['type'] == 'image' -%}
+                {{ '<image_soft_token>' }}
+            {%- elif item['type'] == 'text' -%}
+                {{ item['text'] | trim }}
+            {%- endif -%}
+        {%- endfor -%}
+    {%- else -%}
+        {{ raise_exception("Invalid content type") }}
+    {%- endif -%}
+{%- endmacro -%}
+{{ bos_token }}
+{%- if messages[0]['role'] == 'system' -%}
+    {%- if messages[0]['content'] is string -%}
+        {%- set first_user_prefix = messages[0]['content'] + '\\n\\n' -%}
+    {%- else -%}
+        {%- set first_user_prefix = messages[0]['content'][0]['text'] + '\\n\\n' -%}
+    {%- endif -%}
+    {%- set loop_messages = messages[1:] -%}
+{%- else -%}
+    {%- set first_user_prefix = "" -%}
+    {%- set loop_messages = messages -%}
+{%- endif -%}
+{%- for message in loop_messages -%}
+    {%- if (message['role'] == 'user') != (loop.index0 % 2 == 0) -%}
+        {{ raise_exception("Conversation roles must alternate user/assistant/user/assistant/...") }}
+    {%- endif -%}
+    {%- if message['role'] == 'assistant' or message['role'] == 'model' -%}
+        {%- generation -%}
+        {{ '<start_of_turn>model\\n' + (first_user_prefix if loop.first else "") }}
+        {{- render_content(message['content']) -}}
+        {{ '<end_of_turn>' }}
+        {%- endgeneration -%}
+    {%- else -%}
+        {{ '<start_of_turn>' + message['role'] + '\\n' + (first_user_prefix if loop.first else "") }}
+        {{- render_content(message['content']) -}}
+        {{ '<end_of_turn>' }}
+    {%- endif -%}
+    {{ '\\n' }}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+    {{ '<start_of_turn>model\\n' }}
+{%- endif -%}"""
 
 
 @final
