@@ -209,6 +209,7 @@ class LMSFTDataset:
                     "Huggingface tokenizer must be used when chat_mode is True"
                 )
             else:
+                _check_chat_template_has_generation_markers(encoder)
 
                 def encoding_chat(example: dict[str, Any]) -> dict[str, Any]:
                     id_ = example.get("id", None)
@@ -336,6 +337,33 @@ class LMSFTDataset:
             drop_remainder=options.drop_remainder,
             sync=options.sync_batches,
             sync_mode=options.sync_mode,
+        )
+
+
+def _check_chat_template_has_generation_markers(
+    encoder: HuggingFaceTokenEncoder,
+) -> None:
+    """
+    Makes sure that the chat template marks the assistant turns.
+
+    In chat mode, the target mask is the assistant mask returned by
+    ``apply_chat_template``, which is only non-empty if the chat template wraps
+    the assistant turns in ``{% generation %}`` markers. Without them every
+    target is masked out: the loss is zero, no gradient flows, and training
+    silently does nothing (beyond weight decay).
+    """
+    probe_chat = [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hi"},
+    ]
+
+    output = encoder.apply_chat_template(
+        probe_chat, return_dict=True, return_assistant_tokens_mask=True
+    )
+
+    if not any(output["assistant_masks"]):
+        raise RuntimeError(
+            "`chat_mode` requires a chat template that wraps assistant turns in `{% generation %}` markers, but the chat template of the tokenizer marks no assistant tokens, so every target would be masked out. Use a tokenizer whose chat template has `{% generation %}` markers or set `chat_mode` to `False`."
         )
 
 
