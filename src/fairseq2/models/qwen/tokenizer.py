@@ -27,7 +27,9 @@ from fairseq2.data.tokenizers.hg import (
 from fairseq2.device import Device
 from fairseq2.error import NotSupportedError
 
-# Chat template with assistant mask support.
+# The official Qwen3 chat template with `{% generation %}` markers around the
+# assistant turns, used to build the assistant mask in SFT chat mode. Apart
+# from the markers it must render the exact same text as the official template.
 QWEN_HG_CHAT_TEMPLATE: Final = """{%- if tools %}
     {{- '<|im_start|>system\\n' }}
     {%- if messages[0].role == 'system' %}
@@ -70,7 +72,7 @@ QWEN_HG_CHAT_TEMPLATE: Final = """{%- if tools %}
                 {%- set content = content.split('</think>')[-1].lstrip('\\n') %}
             {%- endif %}
         {%- endif %}
-        {{- '<|im_start|>' + message.role }}
+        {{- '<|im_start|>' + message.role + '\\n' }}
         {%- generation %}
         {%- if loop.index0 > ns.last_query_index %}
             {%- if loop.last or (not loop.last and reasoning_content) %}
@@ -81,8 +83,38 @@ QWEN_HG_CHAT_TEMPLATE: Final = """{%- if tools %}
         {%- else %}
             {{- content }}
         {%- endif %}
+        {%- if message.tool_calls %}
+            {%- for tool_call in message.tool_calls %}
+                {%- if (loop.first and content) or (not loop.first) %}
+                    {{- '\\n' }}
+                {%- endif %}
+                {%- if tool_call.function %}
+                    {%- set tool_call = tool_call.function %}
+                {%- endif %}
+                {{- '<tool_call>\\n{"name": "' }}
+                {{- tool_call.name }}
+                {{- '", "arguments": ' }}
+                {%- if tool_call.arguments is string %}
+                    {{- tool_call.arguments }}
+                {%- else %}
+                    {{- tool_call.arguments | tojson }}
+                {%- endif %}
+                {{- '}\\n</tool_call>' }}
+            {%- endfor %}
+        {%- endif %}
         {{- '<|im_end|>' }}
         {%- endgeneration %}
+        {{- '\\n' }}
+    {%- elif message.role == "tool" %}
+        {%- if loop.first or (messages[loop.index0 - 1].role != "tool") %}
+            {{- '<|im_start|>user' }}
+        {%- endif %}
+        {{- '\\n<tool_response>\\n' }}
+        {{- content }}
+        {{- '\\n</tool_response>' }}
+        {%- if loop.last or (messages[loop.index0 + 1].role != "tool") %}
+            {{- '<|im_end|>\\n' }}
+        {%- endif %}
     {%- endif %}
 {%- endfor %}
 {%- if add_generation_prompt %}
