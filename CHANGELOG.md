@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 - PyTorch 2.11.0 is now supported, enabling co-installation with newer vllm (e.g. `vllm==0.23.0`, which pins `torch==2.11.0`). Wheels are built for the `cpu`, `cu126`, and `cu128` variants.
 - Gemma 4 model family (E4B, 31B, 26B-A4B) with base and instruction-tuned variants. Includes decoder with Per-Layer Embeddings (PLE), partial RoPE, KV sharing across sliding/global attention layers, Mixture-of-Experts (26B-A4B), QK/V-norm, logit soft-capping, audio tower (Conformer encoder for multimodal E4B), bidirectional HuggingFace state dict conversion, FSDP/activation checkpointing/tensor parallel support, and SFT recipe configs.
 - Bump transformers~=v5.5 and loosen huggingface_hub upper bound. (#1508)
+- LM SFT chat mode now drops examples that have no target after the autoregressive shift, and fails when none of the first examples has one, as happens when the tokenizer's chat template has no `{% generation %}` markers. Before, every target was masked out and training ran with zero loss and zero gradients. The Gemma 4 E4B SFT config no longer enables chat mode.
 - Fixed typo in WerMetric: use `hyp_seqs` instead of `ref_seqs` for `hyp_seqs_list`. (#1506)
 
 ## [0.8.0] - March 25th, 2026

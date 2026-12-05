@@ -27,6 +27,7 @@ from fairseq2.data.tokenizers.hg import HuggingFaceTokenEncoder
 from fairseq2.datasets import DataPipelineReader, SequenceBatch, SyncMode
 from fairseq2.error import NotSupportedError, raise_operational_system_error
 from fairseq2.gang import Gangs
+from fairseq2.logging import log
 from fairseq2.utils.uri import Uri
 
 LM_SFT_DATASET: Final = "lm_sft"
@@ -234,6 +235,10 @@ class LMSFTDataset:
 
                 builder.map(encoding_chat)
 
+                # Check the targets of the real examples rather than a synthetic
+                # conversation, which some templates reject or mark differently.
+                builder.filter(_ChatTargetCheck())
+
         else:
             # Encode source and target texts.
             source_encoder = tokenizer.create_encoder(mode=options.source_encode_mode)
@@ -337,6 +342,46 @@ class LMSFTDataset:
             sync=options.sync_batches,
             sync_mode=options.sync_mode,
         )
+
+
+class _ChatTargetCheck:
+    """
+    Drops chat examples that have no target left after the autoregressive
+    shift, and fails if none of the first examples have one.
+
+    In chat mode, the target mask is the assistant mask returned by
+    ``apply_chat_template``, which is only non-empty for the tokens the chat
+    template wraps in ``{% generation %}`` markers. An example without targets
+    adds nothing to the loss, so it is dropped. If the template has no markers
+    at all, every example is dropped: the loss would be zero, no gradient would
+    flow, and training would silently do nothing (beyond weight decay). This is
+    detected on the first ``max_leading_examples`` examples.
+    """
+
+    def __init__(self, max_leading_examples: int = 16) -> None:
+        self._max_leading_examples = max_leading_examples
+        self._has_seen_targets = False
+        self._num_dropped = 0
+
+    def __call__(self, example: dict[str, Any]) -> bool:
+        # `SequenceBatch.as_auto_regressive()` drops the first position.
+        if bool(example["target_mask"][1:].any()):
+            self._has_seen_targets = True
+
+            return True
+
+        self._num_dropped += 1
+
+        if not self._has_seen_targets:
+            if self._num_dropped >= self._max_leading_examples:
+                raise RuntimeError(
+                    f"`chat_mode` requires a chat template that wraps assistant turns in `{{% generation %}}` markers, but none of the first {self._num_dropped} examples has an assistant token marked as target, so every target would be masked out. Use a tokenizer whose chat template has `{{% generation %}}` markers or set `chat_mode` to `False`."
+                )
+
+        if self._num_dropped & (self._num_dropped - 1) == 0:  # 1, 2, 4, 8, ...
+            log.warning("Dropped {} chat example(s) without targets so far. The last one has ID {}.", self._num_dropped, example.get("id"))  # fmt: skip
+
+        return False
 
 
 @dataclass

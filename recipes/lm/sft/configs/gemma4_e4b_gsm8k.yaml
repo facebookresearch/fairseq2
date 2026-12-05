@@ -27,7 +27,10 @@ dataset:
   max_seq_len: 4096
   max_num_tokens: 8192
   valid_split: "sft_test"
-  chat_mode: true
+  # chat_mode=false: Gemma 4 chat templates have no {% generation %} markers
+  # (and the base tokenizer has no chat template at all), so chat mode would
+  # mask out every target. See gemma4_12b_gsm8k.yaml.
+  chat_mode: false
   config_overrides:
     sources:
       train:
