@@ -27,6 +27,7 @@ from fairseq2.data.tokenizers.hg import HuggingFaceTokenEncoder
 from fairseq2.datasets import DataPipelineReader, SequenceBatch, SyncMode
 from fairseq2.error import NotSupportedError, raise_operational_system_error
 from fairseq2.gang import Gangs
+from fairseq2.logging import log
 from fairseq2.utils.uri import Uri
 
 LM_SFT_DATASET: Final = "lm_sft"
@@ -209,7 +210,6 @@ class LMSFTDataset:
                     "Huggingface tokenizer must be used when chat_mode is True"
                 )
             else:
-                _check_chat_template_has_generation_markers(encoder)
 
                 def encoding_chat(example: dict[str, Any]) -> dict[str, Any]:
                     id_ = example.get("id", None)
@@ -234,6 +234,10 @@ class LMSFTDataset:
                     return {"id": id_, "indices": indices, "target_mask": target_mask}
 
                 builder.map(encoding_chat)
+
+                # Check the targets of the real examples rather than a synthetic
+                # conversation, which some templates reject or mark differently.
+                builder.filter(_ChatTargetCheck())
 
         else:
             # Encode source and target texts.
@@ -340,31 +344,44 @@ class LMSFTDataset:
         )
 
 
-def _check_chat_template_has_generation_markers(
-    encoder: HuggingFaceTokenEncoder,
-) -> None:
+class _ChatTargetCheck:
     """
-    Makes sure that the chat template marks the assistant turns.
+    Drops chat examples that have no target left after the autoregressive
+    shift, and fails if none of the first examples have one.
 
     In chat mode, the target mask is the assistant mask returned by
-    ``apply_chat_template``, which is only non-empty if the chat template wraps
-    the assistant turns in ``{% generation %}`` markers. Without them every
-    target is masked out: the loss is zero, no gradient flows, and training
-    silently does nothing (beyond weight decay).
+    ``apply_chat_template``, which is only non-empty for the tokens the chat
+    template wraps in ``{% generation %}`` markers. An example without targets
+    adds nothing to the loss, so it is dropped. If the template has no markers
+    at all, every example is dropped: the loss would be zero, no gradient would
+    flow, and training would silently do nothing (beyond weight decay). This is
+    detected on the first ``max_leading_examples`` examples.
     """
-    probe_chat = [
-        {"role": "user", "content": "Hello"},
-        {"role": "assistant", "content": "Hi"},
-    ]
 
-    output = encoder.apply_chat_template(
-        probe_chat, return_dict=True, return_assistant_tokens_mask=True
-    )
+    def __init__(self, max_leading_examples: int = 16) -> None:
+        self._max_leading_examples = max_leading_examples
+        self._has_seen_targets = False
+        self._num_dropped = 0
 
-    if not any(output["assistant_masks"]):
-        raise RuntimeError(
-            "`chat_mode` requires a chat template that wraps assistant turns in `{% generation %}` markers, but the chat template of the tokenizer marks no assistant tokens, so every target would be masked out. Use a tokenizer whose chat template has `{% generation %}` markers or set `chat_mode` to `False`."
-        )
+    def __call__(self, example: dict[str, Any]) -> bool:
+        # `SequenceBatch.as_auto_regressive()` drops the first position.
+        if bool(example["target_mask"][1:].any()):
+            self._has_seen_targets = True
+
+            return True
+
+        self._num_dropped += 1
+
+        if not self._has_seen_targets:
+            if self._num_dropped >= self._max_leading_examples:
+                raise RuntimeError(
+                    f"`chat_mode` requires a chat template that wraps assistant turns in `{{% generation %}}` markers, but none of the first {self._num_dropped} examples has an assistant token marked as target, so every target would be masked out. Use a tokenizer whose chat template has `{{% generation %}}` markers or set `chat_mode` to `False`."
+                )
+
+        if self._num_dropped & (self._num_dropped - 1) == 0:  # 1, 2, 4, 8, ...
+            log.warning("Dropped {} chat example(s) without targets so far. The last one has ID {}.", self._num_dropped, example.get("id"))  # fmt: skip
+
+        return False
 
 
 @dataclass
