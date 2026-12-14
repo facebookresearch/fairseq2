@@ -12,7 +12,7 @@ from collections.abc import Generator, Sequence, Set
 from contextlib import ExitStack, contextmanager
 from hashlib import sha1
 from pathlib import Path
-from tarfile import TarFile, is_tarfile
+from tarfile import TarError, TarFile, is_tarfile
 from tempfile import NamedTemporaryFile
 from typing import Final, final
 from urllib.error import HTTPError, URLError
@@ -744,8 +744,12 @@ class _AssetDownloadOperation:
                 with task:
                     try:
                         with TarFile(download_file) as tar_fp:
-                            tar_fp.extractall(path=asset_dir)
-                    except (KeyError, OSError, EOFError) as ex:
+                            # filter="data" (PEP 706) rejects members with absolute
+                            # paths or ".." traversal, preventing writes outside
+                            # asset_dir. Project targets Python 3.12, where this
+                            # kwarg exists; no fallback needed.
+                            tar_fp.extractall(path=asset_dir, filter="data")
+                    except (KeyError, OSError, EOFError, TarError) as ex:
                         self._raise_download_error(
                             f"{download_file} cannot be extracted.", ex
                         )
